@@ -14,17 +14,21 @@ SmartFilterPro connects your smart thermostat to
 
 ### Option A: Marketplace (recommended, Home Assistant 2026.11 or newer)
 
+SmartFilterPro isn't in the Marketplace's public list yet, so you add it once from its GitHub link.
+
+1. Connect Home Assistant to GitHub if you haven't already: **Settings → Devices & services → Marketplace → ⋮ → Reconfigure**, then follow the steps (a free GitHub account is enough). Without this the Marketplace can't add SmartFilterPro and may say "Repository not found".
+2. Go to **Settings → Marketplace** and select **Add from link** (the link icon next to the search bar).
+3. Under **GitHub link**, enter `smartfilterpro/Home-Assistant-Oauth` and select **Add**. If it asks for a **Type**, choose **Integration**.
+4. Open **SmartFilterPro**, select **Install**, then **Install** again.
+5. Restart Home Assistant if it asks you to (a notice under **Settings → System → Repairs** can do it for you).
+
 <!-- ha-marketplace:exclude-start -->
+Shortcut once GitHub is connected (if it shows "Repository not found", use the steps above):
+
 <a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=smartfilterpro&repository=Home-Assistant-Oauth&category=integration" target="_blank" rel="noopener noreferrer">
   <img src="https://my.home-assistant.io/badges/marketplace_repository.svg" alt="Open in your Home Assistant Marketplace">
 </a>
 <!-- ha-marketplace:exclude-end -->
-
-1. Click the button above. Home Assistant opens SmartFilterPro in your Marketplace; if it offers to add the repository first, confirm.  
-   Or add it by hand: **Settings → Marketplace → Add from link** (the link icon next to the search bar), enter `smartfilterpro/Home-Assistant-Oauth` under **GitHub link**, select **Add**, and choose type **Integration** if asked.
-2. If Home Assistant asks you to connect GitHub, follow its steps. Repositories added from a link need a (free) GitHub account until SmartFilterPro is in the public catalog.
-3. On the SmartFilterPro page select **Install**, then **Install** again.  
-4. Restart Home Assistant if it asks you to (a notice under **Settings → System → Repairs** can do it for you).
 
 **Still on Home Assistant 2026.10 or older?** Use HACS: **⋮ → Custom repositories**, add `https://github.com/smartfilterpro/Home-Assistant-Oauth` as type **Integration**, download SmartFilterPro and restart. When you update Home Assistant, the Marketplace takes over what HACS installed.
 
@@ -53,6 +57,8 @@ After installation and restart, add the integration:
 5. If your account has several Home Assistant thermostats, choose the one to link, then (optionally) the Home Assistant climate entity to forward.  
 
 Home Assistant never sees your password. The integration gets its own sign-in from SmartFilterPro.
+
+**"Repository smartfilterpro/Home-Assistant-Oauth not found" in the Marketplace:** the Marketplace only knows SmartFilterPro after you add it from its link. Connect GitHub, then use **Add from link** as in Option A.
 
 **"Not loaded" or "Integration 'smartfilterpro' not found" after updating Home Assistant:** your setup is still there but the integration's files are missing. Install it again from the Marketplace (above) and restart; you don't need to add the integration again.
 
