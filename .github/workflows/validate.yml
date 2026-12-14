@@ -2,11 +2,15 @@
 #
 #   hassfest  — Home Assistant's own manifest/translations/config-flow linter,
 #               the same one Core runs on built-in integrations.
-#   hacs      — HACS's validation: repository layout, hacs.json, manifest
-#               fields HACS needs to list and install the integration.
+#   hacs      — the HACS action: repository layout, hacs.json, manifest,
+#               brand icon and repository settings. Home Assistant 2026.11+
+#               builds HACS in as the Marketplace, which uses the same
+#               hacs.json, and the Marketplace catalog only accepts
+#               repositories that pass this with no ignored checks.
 #
-# Neither needs secrets. A failure here means a user installing from HACS
-# would hit the same problem.
+# Neither needs secrets. Some HACS checks (description, topics, license) read
+# the GitHub repository settings rather than files, so they can fail until
+# those settings are filled in.
 name: Validate
 
 on:
@@ -33,7 +37,7 @@ jobs:
           category: integration
 
   # The manifest version is what Home Assistant shows; the git tag is what
-  # HACS shows. They must agree, and a tag is only cut by the release
+  # the Marketplace shows. They must agree, and a tag is only cut by the release
   # workflow — so on branches we just make sure the manifest is a sane
   # semantic version and the test script passes.
   unit:
