@@ -66,6 +66,8 @@ check("manifest version is semantic", __import__("re").fullmatch(r"\d+\.\d+\.\d+
 check("manifest issue tracker points at this repo", "smartfilterpro/Home-Assistant-Oauth" in manifest["issue_tracker"])
 check("hacs.json hides the default branch so only releases are installable", hacs.get("hide_default_branch") is True)
 check("hacs.json declares a minimum Home Assistant version", bool(hacs.get("homeassistant")))
+check("hacs.json has a name (required by the Marketplace)", bool(hacs.get("name")))
+check("the integration ships its own brand icon for the Marketplace", (COMPONENT / "brand" / "icon.png").is_file())
 
 translations = json.loads((COMPONENT / "translations" / "en.json").read_text())
 check("the environment picker (pick_implementation) has a label",

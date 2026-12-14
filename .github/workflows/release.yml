@@ -1,13 +1,15 @@
 # Release gate. Runs when a GitHub Release is published (that is the moment
-# HACS starts offering the version to users).
+# the Home Assistant Marketplace, and HACS before HA 2026.11, starts offering
+# the version to users).
 #
 #   1. The tag must be vX.Y.Z (or vX.Y.Z-beta.N for a pre-release) and
 #      custom_components/smartfilterpro/manifest.json must say exactly X.Y.Z
-#      (or X.Y.Z-beta.N). Home Assistant shows the manifest version, HACS
-#      shows the tag; v0.0.5 shipped with a 0.0.4 manifest and nothing caught
+#      (or X.Y.Z-beta.N). Home Assistant shows the manifest version, the
+#      Marketplace shows the tag; v0.0.5 shipped with a 0.0.4 manifest and nothing caught
 #      it. If they disagree, the job fails loudly on the release page.
 #   2. A pre-release tag must be published as a pre-release, and a stable tag
-#      must not — HACS hides pre-releases from users who haven't opted in.
+#      must not — the Marketplace hides pre-releases from users who haven't
+#      turned on its Pre-release switch.
 #   3. Attach smartfilterpro.zip (the custom_components folder) to the
 #      release for manual installs.
 #

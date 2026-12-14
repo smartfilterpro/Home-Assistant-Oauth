@@ -12,23 +12,29 @@ SmartFilterPro connects your smart thermostat to
 
 ## Installation
 
-### Option A: HACS (recommended)
+### Option A: Marketplace (recommended, Home Assistant 2026.11 or newer)
 
-1. Make sure <a href="https://hacs.xyz" target="_blank" rel="noopener noreferrer">HACS</a> is installed in your Home Assistant.  
-2. Add this repository as a **custom repository** in HACS:
+<!-- ha-marketplace:exclude-start -->
+<a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=smartfilterpro&repository=Home-Assistant-Oauth&category=integration" target="_blank" rel="noopener noreferrer">
+  <img src="https://my.home-assistant.io/badges/marketplace_repository.svg" alt="Open in your Home Assistant Marketplace">
+</a>
+<!-- ha-marketplace:exclude-end -->
 
-   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=smartfilterpro&repository=Home-Assistant-Oauth&category=integration" target="_blank" rel="noopener noreferrer">
-     <img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Add to HACS">
-   </a>
+1. Click the button above. Home Assistant opens SmartFilterPro in your Marketplace; if it offers to add the repository first, confirm.  
+   Or add it by hand: **Settings → Marketplace → Add from link** (the link icon next to the search bar), enter `smartfilterpro/Home-Assistant-Oauth` under **GitHub link**, select **Add**, and choose type **Integration** if asked.
+2. If Home Assistant asks you to connect GitHub, follow its steps. Repositories added from a link need a (free) GitHub account until SmartFilterPro is in the public catalog.
+3. On the SmartFilterPro page select **Install**, then **Install** again.  
+4. Restart Home Assistant if it asks you to (a notice under **Settings → System → Repairs** can do it for you).
 
-3. In Home Assistant → **HACS → Integrations**, search for **SmartFilterPro** and install it.  
-4. Restart Home Assistant.
+**Still on Home Assistant 2026.10 or older?** Use HACS: **⋮ → Custom repositories**, add `https://github.com/smartfilterpro/Home-Assistant-Oauth` as type **Integration**, download SmartFilterPro and restart. When you update Home Assistant, the Marketplace takes over what HACS installed.
 
 ### Option B: Manual install
 
-1. Download the latest release ZIP from <a href="https://github.com/smartfilterpro/Home-Assistant-Oauth/releases" target="_blank" rel="noopener noreferrer">GitHub</a>.  
-2. Copy the folder `custom_components/smartfilterpro` into your Home Assistant `/config/custom_components/` directory.  
+1. Download `smartfilterpro.zip` from the latest release on <a href="https://github.com/smartfilterpro/Home-Assistant-Oauth/releases/latest" target="_blank" rel="noopener noreferrer">GitHub</a>.  
+2. Unzip it into `/config/custom_components/smartfilterpro/` (the folder must contain `manifest.json`).  
 3. Restart Home Assistant.
+
+Manual installs don't get update notices; repeat these steps to update.
 
 ---
 
@@ -40,13 +46,15 @@ After installation and restart, add the integration:
   <img src="https://my.home-assistant.io/badges/config_flow_start.svg" alt="Add Integration to My Home Assistant">
 </a>
 
-1. Click the button above or go to **Settings → Devices & Services → Add Integration**.  
+1. If setup didn't open by itself after installing, click the button above or go to **Settings → Devices & services → Add integration**.  
 2. Search for **SmartFilterPro**.  
 3. If asked where to sign in, choose **SmartFilterPro** (the development option is for testers).  
 4. A SmartFilterPro page opens. Sign in the way you do in the SmartFilterPro app (**Apple, Google or email**), then choose **Allow**. Home Assistant picks up from there.  
 5. If your account has several Home Assistant thermostats, choose the one to link, then (optionally) the Home Assistant climate entity to forward.  
 
 Home Assistant never sees your password. The integration gets its own sign-in from SmartFilterPro.
+
+**"Not loaded" or "Integration 'smartfilterpro' not found" after updating Home Assistant:** your setup is still there but the integration's files are missing. Install it again from the Marketplace (above) and restart; you don't need to add the integration again.
 
 **"No address SmartFilterPro can send you back to":** SmartFilterPro returns you to Home Assistant through **My Home Assistant** (`https://my.home-assistant.io/redirect/oauth`). It's part of Home Assistant's default configuration; if you removed `default_config:` or `my:` from `configuration.yaml`, add `my:` back and restart.
 
@@ -56,11 +64,11 @@ Home Assistant never sees your password. The integration gets its own sign-in fr
 
 ## Choosing a version
 
-HACS only offers **published GitHub Releases** of this repository, never raw branches.
+The Marketplace only offers **published GitHub Releases** of this repository, never raw branches.
 
-- **Stable releases** (`v0.1.0`, `v0.2.0`, …) are what every HACS user sees and gets on update.
-- **Beta releases** (`v0.2.0-beta.1`, …) are marked *pre-release*. HACS hides them unless you open the SmartFilterPro entry in HACS, choose **Redownload**, and turn on **Show beta versions**. Use these only when SmartFilterPro support asks you to test a fix.
-- To go back to an earlier version, use **Redownload** and pick it from the list.
+- **Stable releases** (`v0.1.0`, `v0.2.0`, …) are what every user sees and gets under **Settings → Updates**.
+- **Beta releases** (`v0.2.0-beta.1`, …) are marked *pre-release*. The Marketplace hides them unless you enable and turn on the **Pre-release** switch on the SmartFilterPro device under **Settings → Devices & services → Marketplace**. Use these only when SmartFilterPro support asks you to test a fix.
+- To install a different version, open SmartFilterPro in the Marketplace and choose **⋮ → Install another version**. To undo an update, restoring a backup is safer.
 
 The version shown in Home Assistant (Settings → Devices & Services → SmartFilterPro) always matches the release tag.
 
@@ -84,9 +92,15 @@ When you add the integration, Home Assistant asks where to sign in: **SmartFilte
 
 ---
 
+## License
+
+The integration code in this repository is released under the [MIT License](LICENSE). It covers this code only, not the SmartFilterPro name, app or service.
+
+---
+
 ## Disclaimer
 
-This is a custom integration and is **not yet part of Home Assistant Core**.
+This is a community integration and is **not yet part of Home Assistant Core**. The Marketplace shows a reminder that community integrations aren't reviewed by the Home Assistant project.
 
 ---
 
@@ -95,5 +109,9 @@ This is a custom integration and is **not yet part of Home Assistant Core**.
 - `dev` is where changes land first. `main` only receives merges from `dev` once they have been tested.
 - Merging to `main` publishes nothing. Users get a version only when a **GitHub Release** is published, so a release is a deliberate step.
 - To release: bump `"version"` in `custom_components/smartfilterpro/manifest.json` on `dev`, merge to `main`, then on GitHub choose **Releases → Draft a new release**, create tag `v<that version>` on `main`, and publish. Tick **pre-release** only for a `-beta.N` version.
-- The *Release* workflow then checks that the tag and the manifest version agree, that pre-release is ticked for betas and not otherwise, and attaches `smartfilterpro.zip` for manual installs. If the check fails, fix the manifest and re-tag; HACS users never see a mismatched version.
-- The *Validate* workflow runs Home Assistant's `hassfest` and the HACS validator on every push and pull request.
+- The *Release* workflow then checks that the tag and the manifest version agree, that pre-release is ticked for betas and not otherwise, and attaches `smartfilterpro.zip` for manual installs. If the check fails, fix the manifest and re-tag; Marketplace users never see a mismatched version.
+- The *Validate* workflow runs Home Assistant's `hassfest` and the HACS action (the checks the Marketplace catalog requires) on every push and pull request.
+
+## For maintainers: the public Marketplace catalog
+
+Until SmartFilterPro is in the public catalog (the `hacs/default` list, which the Marketplace reads), users add it from the link above. To be listed, the *HACS validation* job must pass with no ignored checks, which also needs these repository settings: a description, topics, issues turned on, and a license. A full GitHub release must exist, and the catalog pull request to `hacs/default` must come from a personal GitHub account, not the organization. Reviews can take months.
