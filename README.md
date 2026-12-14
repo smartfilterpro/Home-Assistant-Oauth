@@ -92,6 +92,12 @@ When you add the integration, Home Assistant asks where to sign in: **SmartFilte
 
 ---
 
+## License
+
+The integration code in this repository is released under the [MIT License](LICENSE). It covers this code only, not the SmartFilterPro name, app or service.
+
+---
+
 ## Disclaimer
 
 This is a community integration and is **not yet part of Home Assistant Core**. The Marketplace shows a reminder that community integrations aren't reviewed by the Home Assistant project.
