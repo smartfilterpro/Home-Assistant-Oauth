@@ -14,7 +14,7 @@
       },
       "hvac": {
         "title": "Select Thermostat",
-        "description": "Your SmartFilterPro account has several Home Assistant thermostats. Choose the one to link.",
+        "description": "Choose the thermostat to link. Home Assistant thermostats send their runtime to SmartFilterPro. Ones marked \"status only\" are connected to SmartFilterPro another way (for example Ecobee or Nest): Home Assistant shows their filter status and can reset it, but sends no runtime for them.",
         "data": {
           "hvac_id": "Thermostat"
         }
@@ -28,7 +28,7 @@
       }
     },
     "abort": {
-      "no_thermostats_found": "Your SmartFilterPro account has no Home Assistant thermostat yet. Add one in the SmartFilterPro app, then add this integration again.",
+      "no_thermostats_found": "Your SmartFilterPro account has no thermostats yet. Add one in the SmartFilterPro app, then add this integration again.",
       "already_configured": "This SmartFilterPro thermostat is already set up in Home Assistant.",
       "oauth_error": "SmartFilterPro returned an incomplete sign-in. Try again.",
       "oauth_failed": "SmartFilterPro didn't accept the sign-in. Try again; if it keeps happening, check the Home Assistant log for the reason.",

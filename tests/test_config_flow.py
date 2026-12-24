@@ -269,3 +269,52 @@ async def test_cancel_on_smartfilterpro_aborts_and_says_so(hass: HomeAssistant, 
     assert "cancelled" in await resp.text()
     result = await hass.config_entries.flow.async_configure(flow_id)
     assert result["type"] is FlowResultType.ABORT
+
+
+# ------------------------------------------------------- status-only thermostats
+# hub_token also lists the account's other thermostats (status_hvac_id): ones
+# connected to SmartFilterPro some other way. Home Assistant can show their
+# status, but must never forward runtime for them.
+
+WITH_STATUS = TOKENS | {"status_hvac_id": ["eco-1", "hv-1"], "status_hvac_name": ["Downstairs", "dupe"]}
+
+
+async def test_status_only_thermostats_are_offered_and_labelled(hass: HomeAssistant, aioclient_mock):
+    aioclient_mock.post(PROD_TOKEN_URL, json={"response": WITH_STATUS})
+    flow_id, q = await start_sign_in(hass)
+    result = await come_back(hass, flow_id, q)
+    # One Home Assistant thermostat plus a status-only one: ask, don't pick.
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "hvac"
+    options = result["data_schema"].schema["hvac_id"].config["options"]
+    assert options == [
+        {"label": "Living Room (hv-1)", "value": "hv-1"},
+        {"label": "Downstairs (eco-1) — status only", "value": "eco-1"},
+    ]
+
+
+async def test_status_only_choice_skips_forwarding(hass: HomeAssistant, aioclient_mock):
+    aioclient_mock.post(PROD_TOKEN_URL, json={"response": WITH_STATUS})
+    flow_id, q = await start_sign_in(hass)
+    await come_back(hass, flow_id, q)
+    result = await hass.config_entries.flow.async_configure(flow_id, {"hvac_id": "eco-1"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "SmartFilterPro — Downstairs"
+    data = result["data"]
+    assert data["hvac_id"] == "eco-1" and data["status_only"] is True
+    assert "climate_entity_id" not in data
+
+
+async def test_home_assistant_thermostat_still_forwards_when_status_ones_exist(hass: HomeAssistant, aioclient_mock):
+    aioclient_mock.post(PROD_TOKEN_URL, json={"response": WITH_STATUS})
+    flow_id, q = await start_sign_in(hass)
+    await come_back(hass, flow_id, q)
+    result = await hass.config_entries.flow.async_configure(flow_id, {"hvac_id": "hv-1"})
+    assert result["step_id"] == "climate"
+
+
+async def test_only_status_only_thermostats_still_lets_you_link_one(hass: HomeAssistant, aioclient_mock):
+    aioclient_mock.post(PROD_TOKEN_URL, json={"response": TOKENS | {"hvac_id": [], "hvac_name": [],
+                                                                    "status_hvac_id": ["eco-1"], "status_hvac_name": ["Downstairs"]}})
+    flow_id, q = await start_sign_in(hass)
+    result = await come_back(hass, flow_id, q)
+    assert result["step_id"] == "hvac"

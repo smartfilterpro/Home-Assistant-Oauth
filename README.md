@@ -54,7 +54,7 @@ After installation and restart, add the integration:
 2. Search for **SmartFilterPro**.  
 3. If asked where to sign in, choose **SmartFilterPro** (the development option is for testers).  
 4. A SmartFilterPro page opens. Sign in the way you do in the SmartFilterPro app (**Apple, Google or email**), then choose **Allow**. A page saying **Signed in to SmartFilterPro** appears; go back to Home Assistant (on iPhone, tap **◀ Home Assistant** at the top left) and setup carries on.  
-5. If your account has several Home Assistant thermostats, choose the one to link, then (optionally) the Home Assistant climate entity to forward.  
+5. Choose the thermostat to link, then (optionally) the Home Assistant climate entity to forward. Thermostats marked **status only** are connected to SmartFilterPro another way (for example Ecobee or Nest): Home Assistant shows their filter status and reset button but sends no runtime for them, so nothing is counted twice.  
 
 Home Assistant never sees your password. The integration gets its own sign-in from SmartFilterPro.
 

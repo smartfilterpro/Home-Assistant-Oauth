@@ -93,6 +93,19 @@ def _climate_entity_ids(hass: HomeAssistant) -> list[str]:
         return []
 
 
+def status_thermostats_from(body: Dict[str, Any], own: Iterable[str]) -> tuple[list[str], Dict[str, str]]:
+    """The account's other thermostats (status_hvac_id): connected to SmartFilterPro some
+    other way (Ecobee, Nest, ...), so Home Assistant can show their status but must not
+    forward runtime for them. Older hub_token workflows don't send these."""
+    ids, names = thermostats_from({
+        "hvac_id": body.get("status_hvac_id") or [],
+        "hvac_name": body.get("status_hvac_name") or [],
+    })
+    own_set = set(own)
+    ids = [i for i in ids if i not in own_set]
+    return ids, {i: names[i] for i in ids}
+
+
 def thermostats_from(body: Dict[str, Any]) -> tuple[list[str], Dict[str, str]]:
     """Thermostat ids (in order, unique) and their names from a hub_token reply."""
     raw_hvac_id = _pick(body, *LOGIN_KEY_MAP["hvac_id"])
@@ -131,6 +144,7 @@ class SmartFilterProConfigFlow(
         self._login_ctx: Dict[str, Any] = {}
         self._hvac_options: list[dict] = []         # [{"label": "...", "value": "..."}]
         self._hvac_name_by_id: Dict[str, str] = {}  # {"id": "friendly name"}
+        self._status_only_ids: set[str] = set()     # thermostats shown here but not forwarded
         self._pending_entry_data: Dict[str, Any] = {}
 
     @property
@@ -159,7 +173,12 @@ class SmartFilterProConfigFlow(
             return self.async_abort(reason="oauth_error")
 
         ids, self._hvac_name_by_id = thermostats_from(body)
-        self._hvac_options = [{"label": f"{self._hvac_name_by_id[i]} ({i})", "value": i} for i in ids]
+        status_ids, status_names = status_thermostats_from(body, ids)
+        self._status_only_ids = set(status_ids)
+        self._hvac_name_by_id.update(status_names)
+        self._hvac_options = [{"label": f"{self._hvac_name_by_id[i]} ({i})", "value": i} for i in ids] + [
+            {"label": f"{status_names[i]} ({i}) — status only", "value": i} for i in status_ids
+        ]
 
         expires_at = body.get("expires_at")
         self._login_ctx = {
@@ -179,9 +198,11 @@ class SmartFilterProConfigFlow(
         }
 
         if not self._hvac_options:
-            _LOGGER.warning("SmartFilterPro: no Home Assistant thermostats on this account")
+            _LOGGER.warning("SmartFilterPro: no thermostats on this account")
             return self.async_abort(reason="no_thermostats_found")
-        if len(self._hvac_options) == 1:
+        # One Home Assistant thermostat and nothing else: that's the one. A
+        # status-only thermostat is never picked without asking.
+        if len(self._hvac_options) == 1 and not self._status_only_ids:
             return await self._resolve_and_prepare(self._hvac_options[0]["value"])
         return await self.async_step_hvac()
 
@@ -234,6 +255,13 @@ class SmartFilterProConfigFlow(
             self._pending_entry_data[CONF_CORE_TOKEN] = self._login_ctx[CONF_CORE_TOKEN]
             if self._login_ctx.get(CONF_CORE_TOKEN_EXP):
                 self._pending_entry_data[CONF_CORE_TOKEN_EXP] = self._login_ctx[CONF_CORE_TOKEN_EXP]
+        if str(hvac_id) in self._status_only_ids:
+            # Shown here (filter status, reset) but its runtime comes from its own
+            # connection: no climate entity is forwarded, so nothing is counted twice.
+            self._pending_entry_data["status_only"] = True
+            return self.async_create_entry(
+                title=f"SmartFilterPro — {bubble_name or hvac_id}", data=self._pending_entry_data
+            )
         return await self.async_step_climate()
 
     # ------------- Step 3: Optional HA climate entity (with Skip) -------------
