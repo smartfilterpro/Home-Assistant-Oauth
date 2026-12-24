@@ -179,3 +179,93 @@ async def test_cancelled_on_smartfilterpro(hass: HomeAssistant):
     await hass.config_entries.flow.async_configure(flow_id, {"error": "access_denied", "state": state})
     result = await hass.config_entries.flow.async_configure(flow_id)
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "user_rejected_authorize"
+
+
+# ---------------------------------------------------------------- phone sign-in
+# On a phone the sign-in opens in Safari while the Home Assistant app keeps the
+# setup dialog open. The browser must come back to this Home Assistant's own
+# address, not my.home-assistant.io (which iOS hands to the app, closing the
+# dialog), and the page it lands on must say to go back to the app.
+
+from homeassistant.components import http as ha_http
+from homeassistant.setup import async_setup_component
+
+from custom_components.smartfilterpro.oauth import CALLBACK_PATH
+
+BASE = "http://192.168.4.20:8123"
+
+
+class _FakeRequest:
+    headers = {"HA-Frontend-Base": BASE}
+
+
+async def start_from_app(hass: HomeAssistant) -> tuple[str, dict]:
+    """Start the flow the way the frontend does: inside a request that carries HA-Frontend-Base."""
+    token = ha_http.current_request.set(_FakeRequest())
+    try:
+        return await start_sign_in(hass)
+    finally:
+        ha_http.current_request.reset(token)
+
+
+async def test_comes_back_to_this_home_assistant_not_my_home_assistant(hass: HomeAssistant):
+    flow_id, q = await start_from_app(hass)
+    assert q["redirect_uri"] == f"{BASE}{CALLBACK_PATH}"
+    state = config_entry_oauth2_flow._decode_jwt(hass, q["state"])
+    assert state["redirect_uri"] == f"{BASE}{CALLBACK_PATH}"
+
+
+async def test_callback_page_finishes_the_step_and_says_go_back(hass: HomeAssistant, aioclient_mock, hass_client_no_auth):
+    assert await async_setup_component(hass, "http", {})
+    aioclient_mock.post(PROD_TOKEN_URL, json={"response": TOKENS | {"hvac_id": ["hv-1", "hv-2"], "hvac_name": ["Up", "Down"]}})
+    flow_id, q = await start_from_app(hass)
+    client = await hass_client_no_auth()
+
+    resp = await client.get(CALLBACK_PATH, params={"code": "code-1", "state": q["state"]})
+    page = await resp.text()
+    assert resp.status == 200 and "Signed in to SmartFilterPro" in page and "Home Assistant app" in page
+    assert "<script" not in page
+
+    # The dialog, still open in the app, moves on by itself (the frontend calls configure with nothing).
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "hvac"
+    sent = aioclient_mock.mock_calls[0][2]
+    assert sent["redirect_uri"] == f"{BASE}{CALLBACK_PATH}"
+    assert s256(sent["code_verifier"]) == q["code_challenge"]
+
+    # Loading the page again (iOS sometimes does) is harmless: no 400, no second swap.
+    resp = await client.get(CALLBACK_PATH, params={"code": "code-1", "state": q["state"]})
+    assert resp.status == 200 and "already received" in await resp.text()
+    assert aioclient_mock.call_count == 1
+    result = await hass.config_entries.flow.async_configure(flow_id, {"hvac_id": "hv-2"})
+    assert result["step_id"] == "climate"
+
+
+async def test_callback_page_twice_before_the_dialog_moves_on(hass: HomeAssistant, aioclient_mock, hass_client_no_auth):
+    assert await async_setup_component(hass, "http", {})
+    aioclient_mock.post(PROD_TOKEN_URL, json={"response": TOKENS})
+    flow_id, q = await start_from_app(hass)
+    client = await hass_client_no_auth()
+    await client.get(CALLBACK_PATH, params={"code": "code-1", "state": q["state"]})
+    resp = await client.get(CALLBACK_PATH, params={"code": "code-1", "state": q["state"]})
+    assert resp.status == 200
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    assert result["step_id"] == "climate" and aioclient_mock.call_count == 1
+
+
+async def test_callback_page_refuses_a_forged_state(hass: HomeAssistant, hass_client_no_auth):
+    assert await async_setup_component(hass, "http", {})
+    await start_from_app(hass)
+    client = await hass_client_no_auth()
+    resp = await client.get(CALLBACK_PATH, params={"code": "code-1", "state": "not-a-jwt"})
+    assert resp.status == 400 and "isn't valid" in await resp.text()
+
+
+async def test_cancel_on_smartfilterpro_aborts_and_says_so(hass: HomeAssistant, hass_client_no_auth):
+    assert await async_setup_component(hass, "http", {})
+    flow_id, q = await start_from_app(hass)
+    client = await hass_client_no_auth()
+    resp = await client.get(CALLBACK_PATH, params={"error": "access_denied", "state": q["state"]})
+    assert "cancelled" in await resp.text()
+    result = await hass.config_entries.flow.async_configure(flow_id)
+    assert result["type"] is FlowResultType.ABORT
