@@ -53,7 +53,7 @@ After installation and restart, add the integration:
 1. If setup didn't open by itself after installing, click the button above or go to **Settings → Devices & services → Add integration**.  
 2. Search for **SmartFilterPro**.  
 3. If asked where to sign in, choose **SmartFilterPro** (the development option is for testers).  
-4. A SmartFilterPro page opens. Sign in the way you do in the SmartFilterPro app (**Apple, Google or email**), then choose **Allow**. Home Assistant picks up from there.  
+4. A SmartFilterPro page opens. Sign in the way you do in the SmartFilterPro app (**Apple, Google or email**), then choose **Allow**. A page saying **Signed in to SmartFilterPro** appears; go back to Home Assistant (on iPhone, tap **◀ Home Assistant** at the top left) and setup carries on.  
 5. If your account has several Home Assistant thermostats, choose the one to link, then (optionally) the Home Assistant climate entity to forward.  
 
 Home Assistant never sees your password. The integration gets its own sign-in from SmartFilterPro.
@@ -62,7 +62,9 @@ Home Assistant never sees your password. The integration gets its own sign-in fr
 
 **"Not loaded" or "Integration 'smartfilterpro' not found" after updating Home Assistant:** your setup is still there but the integration's files are missing. Install it again from the Marketplace (above) and restart; you don't need to add the integration again.
 
-**"No address SmartFilterPro can send you back to":** SmartFilterPro returns you to Home Assistant through **My Home Assistant** (`https://my.home-assistant.io/redirect/oauth`). It's part of Home Assistant's default configuration; if you removed `default_config:` or `my:` from `configuration.yaml`, add `my:` back and restart.
+**Where the sign-in comes back to:** SmartFilterPro sends you back to your Home Assistant at the address you're using it on, so the phone or computer you set it up from must be able to open that address (it already does if you're using Home Assistant on it). If that address isn't known, it falls back to **My Home Assistant** (`https://my.home-assistant.io/redirect/oauth`), which needs `my:` (part of `default_config:`) in `configuration.yaml`.
+
+**"400: Bad Request" or setup stuck after Allow in the iPhone app (0.3.1 and earlier):** update to 0.3.2 or later and add SmartFilterPro again. Earlier versions came back through My Home Assistant, which iOS opens in the Home Assistant app in place of the setup dialog.
 
 **Upgrading from 0.2.x:** entries you already set up with email and password keep working; nothing to do. The email and password form is gone, so new entries use Sign in with SmartFilterPro.
 
