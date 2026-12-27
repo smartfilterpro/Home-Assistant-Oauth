@@ -54,7 +54,7 @@ After installation and restart, add the integration:
 2. Search for **SmartFilterPro**.  
 3. If asked where to sign in, choose **SmartFilterPro** (the development option is for testers).  
 4. A SmartFilterPro page opens. Sign in the way you do in the SmartFilterPro app (**Apple, Google or email**), then choose **Allow**. A page saying **Signed in to SmartFilterPro** appears; go back to Home Assistant (on iPhone, tap **◀ Home Assistant** at the top left) and setup carries on.  
-5. Choose the thermostat to link, then (optionally) the Home Assistant climate entity to forward. Thermostats marked **status only** are connected to SmartFilterPro another way (for example Ecobee or Nest): Home Assistant shows their filter status and reset button but sends no runtime for them, so nothing is counted twice.  
+5. Choose the thermostat to link, then the Home Assistant climate entity to track. If you leave that on **Skip (no thermostat)**, you'll see filter status but Home Assistant sends no runtime. Thermostats marked **status only** are connected to SmartFilterPro another way (for example Ecobee or Nest): Home Assistant shows their filter status and reset button but sends no runtime for them, so nothing is counted twice.  
 
 Home Assistant never sees your password. The integration gets its own sign-in from SmartFilterPro.
 
@@ -89,14 +89,16 @@ When you add the integration, Home Assistant asks where to sign in: **SmartFilte
 ## Requirements
 
 - Home Assistant `2024.6.0` or newer  
-- Active SmartFilterPro account  
+- A SmartFilterPro account with your thermostat already added in the SmartFilterPro app (setup stops if the account has none)  
+- A `climate` entity that reports `hvac_action` (heating, cooling, fan, idle). You can check it under **Developer tools → States**  
 
 ---
 
 ## Support
 
 - Issues: <a href="https://github.com/smartfilterpro/Home-Assistant-Oauth/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a>  
-- Docs: (coming soon)  
+- How it works and what is sent: <a href="https://smartfilterpro.com/connected_account_home_assistant" target="_blank" rel="noopener noreferrer">SmartFilterPro for Home Assistant</a>  
+- Email: support@smartfilterpro.com  
 
 ---
 
