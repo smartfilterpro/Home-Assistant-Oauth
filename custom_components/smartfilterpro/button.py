@@ -6,6 +6,7 @@ from typing import Optional, Any, Iterable
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 
@@ -19,6 +20,11 @@ from .const import (
 from .auth import SfpAuth, is_bubble_soft_401
 
 _LOGGER = logging.getLogger(__name__)
+
+# Outcomes of one reset POST
+RESET_OK = "ok"
+RESET_UNAUTHORIZED = "unauthorized"
+RESET_FAILED = "failed"
 
 
 def _normalize_hvac(val: Any) -> Optional[str]:
@@ -95,27 +101,31 @@ class SmartFilterProResetButton(ButtonEntity):
             model="Filter telemetry bridge",
         )
 
-    async def _post_reset(self, url: str, payload: dict, headers: dict) -> bool:
-        """POST reset, handle 401/soft-401 by returning False so caller can refresh+retry."""
+    async def _post_reset(self, url: str, payload: dict, headers: dict) -> str:
+        """POST the reset once. Returns RESET_OK, RESET_UNAUTHORIZED (401 or soft 401) or RESET_FAILED."""
         try:
             async with async_get_clientsession(self.hass).post(
                 url, json=payload, headers=headers, timeout=25
             ) as resp:
                 txt = await resp.text()
                 if resp.status == 401 or is_bubble_soft_401(txt):
-                    _LOGGER.warning(
-                        "SFP reset: unauthorized (HTTP=%s, soft401=%s). Will try a token refresh.",
-                        resp.status, is_bubble_soft_401(txt),
-                    )
-                    return False
+                    _LOGGER.warning("SFP reset: unauthorized (HTTP=%s)", resp.status)
+                    return RESET_UNAUTHORIZED
                 if resp.status >= 400:
-                    _LOGGER.error("SFP reset: POST %s -> %s %s | payload=%s", url, resp.status, txt[:500], payload)
-                    return False
-                _LOGGER.debug("SFP reset: OK (%s): %s", resp.status, txt[:300])
-                return True
+                    _LOGGER.error("SFP reset: POST %s -> HTTP %s %s", url, resp.status, txt[:300])
+                    return RESET_FAILED
+                _LOGGER.debug("SFP reset: OK (%s)", resp.status)
+                return RESET_OK
         except Exception as e:
             _LOGGER.error("SFP reset: request failed: %s", e)
-            return False
+            return RESET_FAILED
+
+    @staticmethod
+    def _headers(token: Optional[str]) -> dict:
+        headers = {"Accept": "application/json", "Cache-Control": "no-cache"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        return headers
 
     async def async_press(self) -> None:
         api_base = (self.entry.data.get(CONF_API_BASE) or "").rstrip("/")
@@ -125,37 +135,39 @@ class SmartFilterProResetButton(ButtonEntity):
 
         if not api_base or not user_id or not hvac_id:
             _LOGGER.error("SFP reset: aborted (missing api_base/user_id/hvac_id)")
-            return
+            raise HomeAssistantError("SmartFilterPro isn't fully set up; remove and add the integration again")
+
+        auth = SfpAuth(self.hass, self.entry)
+        if auth.reauth_required:
+            raise HomeAssistantError("Your SmartFilterPro sign-in has expired. Sign in again, then reset the filter")
 
         url = f"{api_base}/{reset_path}"
         payload = {"user_id": user_id, "hvac_id": hvac_id}
 
         # 1) ensure token, try once
         token = await _ensure_valid_token(self.hass, self.entry)
-        headers = {"Accept": "application/json", "Cache-Control": "no-cache"}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
+        _LOGGER.debug("SFP reset: POST %s", url)
+        result = await self._post_reset(url, payload, self._headers(token))
 
-        _LOGGER.debug("SFP reset: POST %s payload=%s", url, payload)
-        ok = await self._post_reset(url, payload, headers)
+        # 2) rejected before its recorded expiry: refresh it now and retry once
+        if result == RESET_UNAUTHORIZED:
+            auth = SfpAuth(self.hass, self.hass.config_entries.async_get_entry(self.entry.entry_id) or self.entry)
+            if await auth.force_refresh():
+                result = await self._post_reset(url, payload, self._headers(auth.access_token))
+            elif auth.reauth_required:
+                raise HomeAssistantError("Your SmartFilterPro sign-in has expired. Sign in again, then reset the filter")
 
-        # 2) if unauthorized, refresh token and retry once
-        if not ok:
-            token = await _ensure_valid_token(self.hass, self.entry)  # will refresh if needed
-            headers = {"Accept": "application/json", "Cache-Control": "no-cache"}
-            if token:
-                headers["Authorization"] = f"Bearer {token}"
-            ok = await self._post_reset(url, payload, headers)
+        if result != RESET_OK:
+            raise HomeAssistantError("SmartFilterPro didn't reset the filter. Try again in a moment")
 
-        # 3) on success, refresh status sensors to reflect the reset
-        if ok:
-            coord = (self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {}).get("status_coord"))
-            if coord:
-                await coord.async_request_refresh()
-                async def _later():
-                    try:
-                        await asyncio.sleep(3)
-                        await coord.async_request_refresh()
-                    except Exception:
-                        pass
-                asyncio.create_task(_later())
+        # 3) refresh status sensors to reflect the reset
+        coord = (self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {}).get("status_coord"))
+        if coord:
+            await coord.async_request_refresh()
+            async def _later():
+                try:
+                    await asyncio.sleep(3)
+                    await coord.async_request_refresh()
+                except Exception:
+                    pass
+            self.hass.async_create_task(_later())

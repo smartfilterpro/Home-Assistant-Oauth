@@ -4,6 +4,7 @@ from typing import Optional
 from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry
 from .const import (
+    DOMAIN,
     CONF_API_BASE, CONF_REFRESH_PATH, CONF_ACCESS_TOKEN,
     CONF_REFRESH_TOKEN, CONF_EXPIRES_AT, DEFAULT_REFRESH_PATH, TOKEN_SKEW_SECONDS,
     CONF_CORE_JWT_PATH, CONF_CORE_TOKEN, CONF_CORE_TOKEN_EXP,
@@ -11,6 +12,20 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# hass.data key: entry ids whose refresh token SmartFilterPro rejected. Until
+# the user signs in again (reauth), nothing calls SmartFilterPro with the
+# rejected tokens; the reauth reload clears the mark.
+REAUTH_PENDING = f"{DOMAIN}_reauth_pending"
+
+
+def reauth_pending(hass: HomeAssistant, entry_id: str) -> bool:
+    """True while this entry waits for the user to sign in again."""
+    return entry_id in hass.data.get(REAUTH_PENDING, set())
+
+
+def clear_reauth_pending(hass: HomeAssistant, entry_id: str) -> None:
+    hass.data.get(REAUTH_PENDING, set()).discard(entry_id)
 
 
 def normalize_epoch_seconds(value) -> Optional[int]:
@@ -91,7 +106,27 @@ class SfpAuth:
     def expires_at(self) -> Optional[int]:
         return normalize_epoch_seconds(self.entry.data.get(CONF_EXPIRES_AT))
 
+    @property
+    def reauth_required(self) -> bool:
+        """True once the refresh token was rejected and until the user signs in again."""
+        return reauth_pending(self.hass, self.entry.entry_id)
+
+    def _request_reauth(self, reason: str) -> None:
+        """Stop using the rejected tokens and ask the user to sign in again."""
+        pending = self.hass.data.setdefault(REAUTH_PENDING, set())
+        if self.entry.entry_id in pending:
+            return
+        pending.add(self.entry.entry_id)
+        _LOGGER.warning(
+            "SmartFilterPro sign-in for %s has expired (%s). Home Assistant will ask you to "
+            "sign in again; nothing is sent to SmartFilterPro until you do.",
+            self.entry.title, reason,
+        )
+        self.entry.async_start_reauth(self.hass)
+
     async def ensure_valid(self) -> None:
+        if self.reauth_required:
+            return
         exp = self.expires_at
         if exp is None:
             return  # treat as long-lived
@@ -109,10 +144,18 @@ class SfpAuth:
         return await self._refresh()
 
     async def _refresh(self) -> bool:
-        """Refresh tokens. Returns True on success, False on failure."""
+        """Refresh tokens. Returns True on success, False on failure.
+
+        A refresh token SmartFilterPro rejects starts a reauth flow and marks
+        the entry, so the sensors, the button and telemetry stop retrying
+        with it. A network error or a 5xx is not a rejection: it is logged
+        and the next call tries again.
+        """
+        if self.reauth_required:
+            return False
         rt = self.refresh_token
         if not rt:
-            _LOGGER.warning("No refresh_token; cannot refresh. Please delete and re-add the integration.")
+            self._request_reauth("no refresh token stored")
             return False
         base = (self.entry.data.get(CONF_API_BASE) or "").rstrip("/")
         path = (self.entry.data.get(CONF_REFRESH_PATH) or DEFAULT_REFRESH_PATH).strip("/")
@@ -122,18 +165,24 @@ class SfpAuth:
             async with aiohttp.ClientSession() as s:
                 async with s.post(url, json={"refresh_token": rt}, timeout=20) as r:
                     txt = await r.text()
-                    if r.status >= 400 or is_bubble_soft_401(txt):
-                        _LOGGER.error(
-                            "Token refresh failed (%s). Your session may have expired. "
-                            "Please delete and re-add the SmartFilterPro integration. Response: %s",
-                            r.status, txt[:400]
-                        )
-                        return False
-                    data = json.loads(txt) if txt else {}
+                    status = r.status
         except Exception as e:
             _LOGGER.error("Refresh call failed: %s", e)
             return False
 
+        # Never log the response body here: a successful refresh carries
+        # tokens, and a log is what people paste into issues.
+        if status in (400, 401, 403) or is_bubble_soft_401(txt):
+            self._request_reauth(f"refresh token rejected, HTTP {status}")
+            return False
+        if status >= 400:
+            _LOGGER.error("Token refresh failed (HTTP %s); will try again later", status)
+            return False
+        try:
+            data = json.loads(txt) if txt else {}
+        except ValueError:
+            _LOGGER.error("Token refresh answered with something that isn't JSON (HTTP %s)", status)
+            return False
         body = data.get("response", data) if isinstance(data, dict) else {}
         at  = body.get("access_token")
         exp = normalize_epoch_seconds(body.get("expires_at"))
@@ -142,9 +191,10 @@ class SfpAuth:
         new_rt = body.get("refresh_token", rt)
 
         if not at or exp is None:
+            # Key names only: this body may hold a new access and refresh token.
             _LOGGER.error(
-                "Refresh response missing access_token/expires_at. "
-                "Please delete and re-add the SmartFilterPro integration. Response: %s", body
+                "Token refresh response has no usable access_token/expiry (keys: %s)",
+                sorted(body.keys()) if isinstance(body, dict) else type(body).__name__,
             )
             return False
 
@@ -192,6 +242,8 @@ class SfpAuth:
         that caused it. Now a rejected access token is refreshed once and the
         request retried, the same recovery the Hubitat app has.
         """
+        if self.reauth_required:
+            return None
         # First ensure we have a valid Bubble access token
         await self.ensure_valid()
 
@@ -221,7 +273,8 @@ class SfpAuth:
                 _LOGGER.info("Bubble rejected the access token while issuing core_token; refreshing it and retrying once")
                 if await self._refresh():
                     return await self._issue_core_token(_retry=True)
-                _LOGGER.error("Core token request rejected (401) and the access-token refresh failed; re-add the integration if this persists")
+                if not self.reauth_required:
+                    _LOGGER.error("Core token request rejected (401) and the access-token refresh failed; will try again later")
                 return None
             _LOGGER.error("Core token request still rejected (401) after refreshing the access token")
             return None

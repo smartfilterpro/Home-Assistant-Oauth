@@ -10,6 +10,7 @@ import aiohttp
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import CoordinatorEntity, DataUpdateCoordinator
 
@@ -117,6 +118,15 @@ class SfpStatusCoordinator(DataUpdateCoordinator[dict]):
         auth = SfpAuth(self.hass, self.entry)
         await auth.ensure_valid()
         self.entry = self.hass.config_entries.async_get_entry(self.entry.entry_id)
+        self._raise_if_reauth_required(auth)
+
+    @staticmethod
+    def _raise_if_reauth_required(auth: SfpAuth) -> None:
+        # ConfigEntryAuthFailed makes the coordinator stop polling and start
+        # the reauth flow (if auth.py hasn't already); polling resumes after
+        # the user signs in again and the entry reloads.
+        if auth.reauth_required:
+            raise ConfigEntryAuthFailed("SmartFilterPro sign-in expired; sign in again")
 
     async def _refresh_access_token(self) -> None:
         # Force refresh regardless of skew check — one entry write, not the
@@ -124,6 +134,7 @@ class SfpStatusCoordinator(DataUpdateCoordinator[dict]):
         auth = SfpAuth(self.hass, self.entry)
         await auth.force_refresh()
         self.entry = self.hass.config_entries.async_get_entry(self.entry.entry_id)
+        self._raise_if_reauth_required(auth)
 
     # --- main poll ---
     async def _async_update_data(self) -> dict:
@@ -184,6 +195,8 @@ class SfpStatusCoordinator(DataUpdateCoordinator[dict]):
                 if resp.status >= 400:
                     raise RuntimeError(f"Status POST {url} -> {resp.status} {text[:500]}")
                 data = await resp.json()
+        except ConfigEntryAuthFailed:
+            raise
         except Exception as e:
             _LOGGER.error("SmartFilterPro status fetch failed: %s", e)
             raise
@@ -209,12 +222,16 @@ class SfpStatusCoordinator(DataUpdateCoordinator[dict]):
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities):
     coord = SfpStatusCoordinator(hass, entry)
+    # Stored before the first refresh so the reset button always finds it.
+    # __init__.py fills hass.data before forwarding the platforms and never
+    # replaces this entry's dictionary afterwards.
+    hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {})["status_coord"] = coord
     try:
         await coord.async_config_entry_first_refresh()
     except Exception:
+        # Includes an expired sign-in: auth.py has started the reauth flow,
+        # and the entities show unavailable until the user signs in again.
         pass
-
-    hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {})["status_coord"] = coord
 
     hvac = _normalize_hvac(entry.data.get(CONF_HVAC_UID) or entry.data.get(CONF_HVAC_ID)) or "default"
     suffix = f"{entry.entry_id}_{hvac}"

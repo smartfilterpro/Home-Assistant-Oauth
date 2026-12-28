@@ -25,6 +25,10 @@
         "data": {
           "climate_entity_id": "Thermostat (climate.*)"
         }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to SmartFilterPro again",
+        "description": "Your SmartFilterPro sign-in has expired, so filter status and runtime have stopped updating. Select Submit and sign in again with the same SmartFilterPro account. Your thermostat settings stay as they are."
       }
     },
     "abort": {
@@ -39,7 +43,11 @@
       "missing_configuration": "Sign in with SmartFilterPro isn't set up in this version of the integration. Reinstall it from HACS.",
       "missing_credentials": "Sign in with SmartFilterPro isn't set up in this version of the integration. Reinstall it from HACS.",
       "no_url_available": "Home Assistant has no address SmartFilterPro can send you back to. Turn on My Home Assistant (included in the default configuration) and try again. More: {docs_url}",
-      "user_rejected_authorize": "The sign-in was cancelled on SmartFilterPro ({error})."
+      "user_rejected_authorize": "The sign-in was cancelled on SmartFilterPro ({error}).",
+      "reauth_successful": "You're signed in again. SmartFilterPro is updating again.",
+      "reauth_account_mismatch": "That's a different SmartFilterPro account. Sign in again with the account this thermostat belongs to.",
+      "reauth_environment_mismatch": "That sign-in was for a different SmartFilterPro environment. Choose the same one you used when you added this thermostat.",
+      "reauth_entry_missing": "This SmartFilterPro thermostat was removed from Home Assistant while you were signing in."
     }
   }
 }

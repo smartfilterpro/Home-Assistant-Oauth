@@ -7,6 +7,11 @@
 2. Choose the SmartFilterPro thermostat, when the account has several.
 3. Optionally choose the Home Assistant climate entity to forward.
 
+Reauth: when SmartFilterPro rejects the stored refresh token, Home Assistant
+asks the user to sign in again (async_step_reauth). The same sign-in runs,
+and the new tokens replace the old ones in the existing entry; the entry
+keeps its thermostat and climate entity.
+
 The config entry keeps the shape it always had (access/refresh tokens and
 expiry at the top level of entry.data), so auth.py and the rest of the
 integration work the same for entries created before this sign-in existed.
@@ -15,9 +20,11 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any, Dict, Iterable, Optional
 
 import voluptuous as vol
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import config_entry_oauth2_flow
@@ -156,6 +163,45 @@ class SmartFilterProConfigFlow(
         async_register_implementations(self.hass)
         return await super().async_step_user(user_input)
 
+    # ------------- Reauth: sign in again when the refresh token is rejected -------------
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> FlowResult:
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input: Optional[Dict[str, Any]] = None) -> FlowResult:
+        if user_input is None:
+            return self.async_show_form(step_id="reauth_confirm")
+        return await self.async_step_user()
+
+    def _reauth_entry(self):
+        return self.hass.config_entries.async_get_entry(self.context["entry_id"])
+
+    async def _finish_reauth(self, body: Dict[str, Any], environment: str, access_token: str,
+                             refresh_token: Optional[str], user_id: str) -> FlowResult:
+        """Put the new tokens in the existing entry, if it is the same account and environment."""
+        entry = self._reauth_entry()
+        if entry is None:
+            return self.async_abort(reason="reauth_entry_missing")
+        if str(entry.data.get(CONF_USER_ID)) != str(user_id):
+            return self.async_abort(reason="reauth_account_mismatch")
+        if entry.data.get(CONF_ENVIRONMENT, DEFAULT_ENVIRONMENT) != environment:
+            return self.async_abort(reason="reauth_environment_mismatch")
+
+        expires_at = normalize_epoch_seconds(body.get("expires_at"))
+        new_data = dict(entry.data)
+        new_data.update({
+            CONF_ACCESS_TOKEN: access_token,
+            CONF_REFRESH_TOKEN: refresh_token,
+            CONF_EXPIRES_AT: expires_at,
+        })
+        if body.get("core_token"):
+            new_data[CONF_CORE_TOKEN] = body["core_token"]
+            new_data[CONF_CORE_TOKEN_EXP] = normalize_epoch_seconds(body.get("core_token_expires_at"))
+        else:
+            # The old Core token was issued with the rejected sign-in; get a new one.
+            new_data.pop(CONF_CORE_TOKEN, None)
+            new_data.pop(CONF_CORE_TOKEN_EXP, None)
+        return self.async_update_reload_and_abort(entry, data=new_data, reason="reauth_successful")
+
     async def async_oauth_create_entry(self, data: dict) -> FlowResult:
         """hub_token answered with tokens: keep them and move on to the thermostats."""
         body: Dict[str, Any] = data.get("token") or {}
@@ -171,6 +217,9 @@ class SmartFilterProConfigFlow(
             # Never log the body: it holds tokens.
             _LOGGER.error("SmartFilterPro sign-in returned no %s", "user id" if access_token else "access token")
             return self.async_abort(reason="oauth_error")
+
+        if self.source == SOURCE_REAUTH:
+            return await self._finish_reauth(body, environment, access_token, refresh_token, str(user_id))
 
         ids, self._hvac_name_by_id = thermostats_from(body)
         status_ids, status_names = status_thermostats_from(body, ids)

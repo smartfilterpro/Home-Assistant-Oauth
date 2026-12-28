@@ -58,6 +58,8 @@ ha_cv = _module("homeassistant.helpers.config_validation")
 ha_er = _module("homeassistant.helpers.entity_registry")
 ha_dr = _module("homeassistant.helpers.device_registry")
 ha_storage = _module("homeassistant.helpers.storage")
+ha_util = _module("homeassistant.util")
+ha_uc = _module("homeassistant.util.unit_conversion")
 ha.helpers = ha_helpers
 ha_helpers.config_validation = ha_cv
 ha_helpers.entity_registry = ha_er
@@ -83,9 +85,29 @@ class _Registry:
 
 ha_core.HomeAssistant = HomeAssistant
 ha_core.callback = lambda f: f
+ha_core.ServiceCall = object
 ha_ce.ConfigEntry = ConfigEntry
 ha_const.STATE_UNKNOWN = "unknown"
 ha_const.STATE_UNAVAILABLE = "unavailable"
+
+
+class UnitOfTemperature:  # noqa: D101
+    CELSIUS = "°C"
+    FAHRENHEIT = "°F"
+
+
+class TemperatureConverter:  # noqa: D101
+    @staticmethod
+    def convert(value, from_unit, to_unit):
+        if from_unit == to_unit:
+            return value
+        if from_unit == UnitOfTemperature.CELSIUS and to_unit == UnitOfTemperature.FAHRENHEIT:
+            return value * 9 / 5 + 32
+        raise ValueError(f"{from_unit} -> {to_unit}")
+
+
+ha_const.UnitOfTemperature = UnitOfTemperature
+ha_uc.TemperatureConverter = TemperatureConverter
 ha_cv.config_entry_only_config_schema = lambda domain: None
 ha_er.async_get = lambda hass: _Registry()
 ha_er.async_entries_for_device = lambda *a, **k: []
@@ -603,6 +625,21 @@ async def scenario_core_outage():
     check("replays reuse their sequence numbers (none sent twice)", len(seqs) == len(set(seqs)))
 
 
+async def scenario_metric_temperatures():
+    """A metric installation's Celsius attributes go to Core as Fahrenheit."""
+    st = FakeState("heat", {"current_temperature": 21, "temperature": 20, "hvac_action": "idle"})
+    kw = dict(user_id="u", hvac_id="h", entity_id=ENTITY)
+    metric = sfp._build_payload(st, temp_unit=UnitOfTemperature.CELSIUS, **kw)
+    check("Celsius temperature is sent as Fahrenheit",
+          metric["temperature_f"] == 69.8 and metric["last_temperature"] == 69.8,
+          f"got {metric['temperature_f']}")
+    check("Celsius setpoints are sent as Fahrenheit",
+          metric["heat_setpoint_f"] == 68.0 and metric["cool_setpoint_f"] == 68.0,
+          f"got {metric['heat_setpoint_f']}/{metric['cool_setpoint_f']}")
+    imperial = sfp._build_payload(st, temp_unit=UnitOfTemperature.FAHRENHEIT, **kw)
+    check("Fahrenheit installations are sent unchanged", imperial["temperature_f"] == 21)
+
+
 async def scenario_timezone():
     print("\n(f4) payload timezone")
     sim = Sim(ny(5, 23, 52, 30))
@@ -646,6 +683,7 @@ async def main():
         scenario_crash_mid_post,
         scenario_core_outage,
         scenario_timezone,
+        scenario_metric_temperatures,
         scenario_mode_switch,
     ):
         try:

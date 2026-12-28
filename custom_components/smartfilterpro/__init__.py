@@ -7,17 +7,18 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.const import STATE_UNKNOWN, STATE_UNAVAILABLE
+from homeassistant.const import STATE_UNKNOWN, STATE_UNAVAILABLE, UnitOfTemperature
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er, device_registry as dr
 from homeassistant.helpers.storage import Store
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
     DOMAIN,
@@ -31,7 +32,7 @@ from .const import (
     # tokens
     CONF_ACCESS_TOKEN,
 )
-from .auth import SfpAuth
+from .auth import SfpAuth, clear_reauth_pending
 from .runtime import (
     CHECKPOINT_INTERVAL,
     attrs_is_active as _attrs_is_active,
@@ -52,6 +53,9 @@ from .runtime import (
 _LOGGER = logging.getLogger(__name__)
 
 ENTRY_VERSION = 2
+
+# Per-entry key in hass.data[DOMAIN][entry_id]: that entry's send_now handler.
+SEND_NOW = "send_now"
 
 # This integration is configured only through config entries (the UI flow);
 # there is nothing to put under `smartfilterpro:` in configuration.yaml.
@@ -416,6 +420,20 @@ async def _ensure_valid_token(hass: HomeAssistant, entry: ConfigEntry) -> Option
     return token
 
 
+def _to_fahrenheit(value, unit: Optional[str]):
+    """A climate attribute in the installation's unit, as Fahrenheit.
+
+    Climate attributes follow the Home Assistant unit system, so a metric
+    installation reports Celsius. Core reads these fields as Fahrenheit.
+    """
+    if value is None or not unit or unit == UnitOfTemperature.FAHRENHEIT:
+        return value
+    try:
+        return round(TemperatureConverter.convert(float(value), unit, UnitOfTemperature.FAHRENHEIT), 1)
+    except (TypeError, ValueError):
+        return value
+
+
 def _build_payload(
     state,
     user_id: str,
@@ -439,6 +457,7 @@ def _build_payload(
     timestamp: Optional[datetime] = None,
     source_event_id: Optional[str] = None,
     tz_name: Optional[str] = None,
+    temp_unit: Optional[str] = None,
 ) -> dict:
     """
     Payload shape expected by Core Ingest (matches Hubitat 8-state format).
@@ -446,6 +465,9 @@ def _build_payload(
 
     timestamp is the event time (default now). A runtime piece passes its
     end, because Core reads it as timestamp - runtime_seconds .. timestamp.
+
+    temp_unit is the installation's temperature unit; temperatures and
+    setpoints are sent in Fahrenheit whatever it is.
     """
     attrs = (state.attributes if state else None) or {}
     ts = (timestamp or _utcnow()).isoformat()
@@ -463,7 +485,7 @@ def _build_payload(
     thermostat_mode = hvac_mode
 
     # Temperature values
-    current_temp = attrs.get("current_temperature")
+    current_temp = _to_fahrenheit(attrs.get("current_temperature"), temp_unit)
     # Prefer the climate entity's own humidity attribute; many thermostats
     # (ecobee, Honeywell, Sensibo, etc.) don't expose humidity on the climate
     # entity, so fall back to a humidity sensor discovered on the same device.
@@ -472,8 +494,8 @@ def _build_payload(
         humidity = attrs.get("humidity")
     if humidity is None:
         humidity = humidity_fallback
-    heat_setpoint = attrs.get("target_temp_low") or attrs.get("temperature")
-    cool_setpoint = attrs.get("target_temp_high") or attrs.get("temperature")
+    heat_setpoint = _to_fahrenheit(attrs.get("target_temp_low") or attrs.get("temperature"), temp_unit)
+    cool_setpoint = _to_fahrenheit(attrs.get("target_temp_high") or attrs.get("temperature"), temp_unit)
 
     # Determine event type
     if event_type is None:
@@ -547,11 +569,31 @@ def _build_payload(
 
 
 async def async_setup(hass: HomeAssistant, config: dict):
+    """Register send_now once; it sends for every loaded SmartFilterPro entry."""
+
+    async def _svc_send_now(call: ServiceCall) -> None:
+        handlers = [
+            data[SEND_NOW]
+            for data in hass.data.get(DOMAIN, {}).values()
+            if isinstance(data, dict) and data.get(SEND_NOW)
+        ]
+        if not handlers:
+            _LOGGER.warning("SFP send_now: no SmartFilterPro thermostat is forwarding telemetry")
+            return
+        for handler in handlers:
+            try:
+                await handler()
+            except Exception:  # noqa: BLE001 — one entry must not stop the others
+                _LOGGER.exception("SFP send_now failed for one thermostat")
+
+    hass.services.async_register(DOMAIN, "send_now", _svc_send_now)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     """Set up telemetry watcher (if a climate entity was chosen) and load platforms."""
+    # A reload after the user signed in again (reauth) starts clean.
+    clear_reauth_pending(hass, entry.entry_id)
     api_base = (entry.data.get(CONF_API_BASE) or "").rstrip("/")
     user_id = entry.data.get(CONF_USER_ID)
     hvac_id = entry.data.get(CONF_HVAC_ID)
@@ -748,6 +790,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     # same session; run them one at a time (each awaits network I/O).
     session_lock = asyncio.Lock()
     tz_name = getattr(getattr(hass, "config", None), "time_zone", None)
+    # Climate attributes use the installation's unit; payloads carry Fahrenheit.
+    temp_unit = getattr(getattr(getattr(hass, "config", None), "units", None), "temperature_unit", None)
 
     def _device_kwargs(state) -> dict:
         return dict(
@@ -758,6 +802,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             thermostat_manufacturer=device_meta.get("manufacturer"),
             thermostat_model=device_meta.get("model"),
             tz_name=tz_name,
+            temp_unit=temp_unit,
         )
 
     async def _close_session(state, at: datetime, reason: str, *, reachable: bool) -> None:
@@ -1111,7 +1156,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     else:
         _LOGGER.debug("SFP telemetry disabled (no climate entity chosen)")
 
-    async def _svc_send_now(call):
+    async def _send_now() -> None:
         if not climate_eid:
             _LOGGER.warning("SFP send_now called but no climate entity configured.")
             return
@@ -1135,19 +1180,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             )
             await _send(send_now_payload)
 
-    hass.services.async_register(DOMAIN, "send_now", _svc_send_now)
+    # Filled before the platforms load, and only added to (never replaced),
+    # so the sensor platform's status_coord stays next to these.
+    entry_data = hass.data.setdefault(DOMAIN, {}).setdefault(entry.entry_id, {})
+    entry_data[STORAGE_KEY] = {
+        "unsub_telemetry": unsub_telemetry,
+        "runtime_tracker": runtime_tracker,
+        "outbox": outbox,
+        "unsub_outbox": unsub_outbox,
+        "unsub_checkpoint": unsub_checkpoint,
+    }
+    if climate_eid:
+        entry_data[SEND_NOW] = _send_now
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
-        STORAGE_KEY: {
-            "unsub_telemetry": unsub_telemetry,
-            "runtime_tracker": runtime_tracker,
-            "outbox": outbox,
-            "unsub_outbox": unsub_outbox,
-            "unsub_checkpoint": unsub_checkpoint,
-        }
-    }
     # No update listener on purpose. The entry's data is rewritten on every
     # token refresh (Bubble access token, Core token, the sensor's forced
     # refresh), and a reload-on-update listener turned each of those into a
@@ -1160,6 +1206,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
+    clear_reauth_pending(hass, entry.entry_id)
     data = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     if data and STORAGE_KEY in data:
         unsub = data[STORAGE_KEY].get("unsub_telemetry")
