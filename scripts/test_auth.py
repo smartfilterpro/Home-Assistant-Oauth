@@ -72,7 +72,12 @@ def check(name, cond, detail=""):
 class FakeEntry:
     def __init__(self, data):
         self.entry_id = "e1"
+        self.title = "SmartFilterPro — Test"
         self.data = dict(data)
+        self.reauth_started = 0
+
+    def async_start_reauth(self, hass):
+        self.reauth_started += 1
 
 
 class FakeConfigEntries:
@@ -91,6 +96,7 @@ class FakeConfigEntries:
 class FakeHass:
     def __init__(self, entry):
         self.config_entries = FakeConfigEntries(entry)
+        self.data = {}
 
 
 class FakeResponse:
@@ -181,6 +187,46 @@ tok, entry, hass, calls = run(BASE, {
 })
 check("a failed refresh after a soft 401 gives up and keeps the old tokens",
       tok is None and entry.data[const.CONF_ACCESS_TOKEN] == "at-old" and len(calls) == 2)
+check("a rejected refresh token asks the user to sign in again, once",
+      entry.reauth_started == 1 and auth.reauth_pending(hass, entry.entry_id))
+FakeSession.calls = []
+again = asyncio.run(auth.SfpAuth(hass, entry).ensure_core_token_valid())
+check("after that nothing is sent with the rejected tokens until the user signs in again",
+      again is None and FakeSession.calls == [] and entry.reauth_started == 1)
+auth.clear_reauth_pending(hass, entry.entry_id)
+check("signing in again (the entry reload) clears the mark", not auth.reauth_pending(hass, entry.entry_id))
+
+# --- 3b. a server error is not a rejected sign-in -----------------------------
+tok, entry, hass, calls = run(BASE, {
+    "issue_core_token_ha": [(200, SOFT_401)],
+    "ha_refresh_token": [(503, "busy")],
+})
+check("a 5xx from the refresh endpoint doesn't ask the user to sign in again",
+      tok is None and entry.reauth_started == 0 and not auth.reauth_pending(hass, entry.entry_id))
+
+# --- 3c. tokens in a refresh response are never logged -------------------------
+import logging as _logging
+
+
+class _Capture(_logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+cap = _Capture()
+_logging.getLogger(auth.__name__).addHandler(cap)
+tok, entry, hass, calls = run(BASE, {
+    "issue_core_token_ha": [(200, SOFT_401)],
+    "ha_refresh_token": [(200, {"response": {"access_token": "at-SECRET", "refresh_token": "rt-SECRET"}})],
+})
+_logging.getLogger(auth.__name__).removeHandler(cap)
+logged = "\n".join(cap.lines)
+check("a refresh response with tokens but no expiry is logged by key names only",
+      "SECRET" not in logged and "access_token" in logged, logged)
 
 # --- 4. workflow returned {}: not an auth problem, no refresh -----------------
 tok, entry, hass, calls = run(BASE, {"issue_core_token_ha": [(200, {})]})
